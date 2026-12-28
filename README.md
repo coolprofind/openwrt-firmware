@@ -1,20 +1,13 @@
-# OpenWrt / LEDE Pre-built Firmware
+# OpenWrt / LEDE Cloud Firmware Builder (`x86_64` & `FastRhino R68S`)
 
-Self-compiled OpenWrt / LEDE firmware images for personal deployment, hosted via GitHub Releases.
+Automated GitHub Actions build pipeline for self-customized `coolsnowwolf/lede` firmware images with fast direct downloads from GitHub Releases.
 
-## Latest Release: `x86-64-20261227`
+## Included Features
+- **x86_64** (`configs/x86_64.config`): Default **4 GB (`4096 MB`)** RootFS, `luci-app-passwall` + latest `xray-core` + `sing-box` + `hysteria` + `zerotier` + `cymfrpc` (latest `fatedier/frp`).
+- **FastRhino R68S** (`configs/r68s.config`): Default **1 GB (`1024 MB`)** RootFS, default LAN IP `192.168.1.180`, PassWall + ZeroTier + full `coolprofind/findnr-feeds` (`cymfrpc`/`cymfrps`, `simple2fa`, `vpnrss`, `cymonline`).
 
-- **Target**: `x86/64` (UEFI / Generic)
-- **RootFS Partition Size**: `4096 MB` (4 GB)
-- **Kernel**: `6.18.71`
-- **Key Built-in Packages**:
-  - `luci-app-passwall` `26.12.26-r1`
-  - `xray-core` `26.12.22-7`
-  - `sing-box` `1.14.11-1`
-  - `hysteria` `2.14.0-1`
-  - `zerotier` / `luci-app-zerotier` `1.16.2-1`
-  - `cymfrpc` `0.72.1-1` (`fatedier/frp v0.72.1`) + `luci-app-cymfrpc` `1.1.0-r1`
-
-## Download
-
-Go to the [Releases](https://github.com/coolprofind/openwrt-firmware/releases) page to download the firmware images and `sha256sums`.
+## How to Build a Fresh Release
+1. Open the **Actions** tab → **Build OpenWrt Firmware (x86_64 & R68S)**.
+2. Click **Run workflow**.
+3. Choose `target` (`both`, `x86_64`, or `r68s`) and RootFS sizes, then run.
+4. Once finished, download the `.img.gz` images directly from the [Releases](https://github.com/coolprofind/openwrt-firmware/releases) page.
