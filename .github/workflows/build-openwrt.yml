@@ -32,22 +32,28 @@ permissions:
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          if [ "${{ inputs.target }}" = "x86_64" ]; then
+            echo 'matrix={"include":[{"target":"x86_64","config_file":"configs/x86_64.config","target_dir":"x86/64","default_ip":""}]}' >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.target }}" = "r68s" ]; then
+            echo 'matrix={"include":[{"target":"r68s","config_file":"configs/r68s.config","target_dir":"rockchip/armv8","default_ip":"192.168.1.180"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix={"include":[{"target":"x86_64","config_file":"configs/x86_64.config","target_dir":"x86/64","default_ip":""},{"target":"r68s","config_file":"configs/r68s.config","target_dir":"rockchip/armv8","default_ip":"192.168.1.180"}]}' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: prepare
     name: Build ${{ matrix.target }}
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: x86_64
-            config_file: configs/x86_64.config
-            target_dir: x86/64
-            default_ip: ""
-          - target: r68s
-            config_file: configs/r68s.config
-            target_dir: rockchip/armv8
-            default_ip: "192.168.1.180"
-    if: ${{ inputs.target == 'both' || inputs.target == matrix.target }}
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Checkout repository
@@ -77,9 +83,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/coolsnowwolf/lede openwrt
           cd openwrt
-          # Disable broken upstream video feed if enabled
           sed -i 's|^src-git video |#src-git video |' feeds.conf.default
-          # Add refactored findnr-feeds (cymfrp / luci-app-cymfrpc / simple2fa etc.)
           echo 'src-git findnrfeeds https://github.com/coolprofind/findnr-feeds.git' >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
@@ -92,7 +96,6 @@ jobs:
           cd openwrt
           mkdir -p dl
 
-          # 1. Bump xray-core to latest release to satisfy PassWall xray_min_version
           XRAY_TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r .tag_name)
           XRAY_VER="${XRAY_TAG#v}"
           echo "Latest Xray-core: $XRAY_VER"
@@ -108,7 +111,6 @@ jobs:
             sed -i "s/^PKG_HASH:=.*/PKG_HASH:=${XRAY_HASH}/" feeds/helloworld/xray-core/Makefile
           fi
 
-          # 2. Bump cymfrp to latest fatedier/frp release
           FRP_TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/fatedier/frp/releases/latest | jq -r .tag_name)
           FRP_VER="${FRP_TAG#v}"
           echo "Latest frp: $FRP_VER"
