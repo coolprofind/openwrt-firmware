@@ -1,0 +1,184 @@
+name: Build OpenWrt Firmware (x86_64 & R68S)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Target device to build"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - x86_64
+          - r68s
+      x86_rootfs_mb:
+        description: "x86_64 RootFS partition size (MB)"
+        required: true
+        default: "4096"
+        type: string
+      r68s_rootfs_mb:
+        description: "R68S RootFS partition size (MB)"
+        required: true
+        default: "1024"
+        type: string
+      auto_bump_cores:
+        description: "Auto-bump xray-core & cymfrp (frp) to latest GitHub releases"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64
+            config_file: configs/x86_64.config
+            target_dir: x86/64
+            default_ip: ""
+          - target: r68s
+            config_file: configs/r68s.config
+            target_dir: rockchip/armv8
+            default_ip: "192.168.1.180"
+    if: ${{ inputs.target == 'both' || inputs.target == matrix.target }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install LEDE build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache cmake cpio curl device-tree-compiler fastjar flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool libc6-dev-i386 \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses5-dev libncursesw5-dev libreadline-dev libssl-dev libtool lrzsz \
+            mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pip python3-ply python3-docutils qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget \
+            xmlto xxd zlib1g-dev jq
+
+      - name: Clone coolsnowwolf/lede & update feeds
+        run: |
+          git clone --depth=1 https://github.com/coolsnowwolf/lede openwrt
+          cd openwrt
+          # Disable broken upstream video feed if enabled
+          sed -i 's|^src-git video |#src-git video |' feeds.conf.default
+          # Add refactored findnr-feeds (cymfrp / luci-app-cymfrpc / simple2fa etc.)
+          echo 'src-git findnrfeeds https://github.com/coolprofind/findnr-feeds.git' >> feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Sync latest xray-core & cymfrp (frp)
+        if: ${{ inputs.auto_bump_cores != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd openwrt
+          mkdir -p dl
+
+          # 1. Bump xray-core to latest release to satisfy PassWall xray_min_version
+          XRAY_TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r .tag_name)
+          XRAY_VER="${XRAY_TAG#v}"
+          echo "Latest Xray-core: $XRAY_VER"
+          curl -fsSL -o "dl/xray-core-${XRAY_VER}.tar.gz" "https://codeload.github.com/XTLS/Xray-core/tar.gz/v${XRAY_VER}"
+          XRAY_HASH=$(sha256sum "dl/xray-core-${XRAY_VER}.tar.gz" | awk '{print $1}')
+          rm -rf feeds/packages/net/xray-core/patches
+          sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${XRAY_VER}/" feeds/packages/net/xray-core/Makefile
+          sed -i "s/^PKG_HASH:=.*/PKG_HASH:=${XRAY_HASH}/" feeds/packages/net/xray-core/Makefile
+          sed -i "s/^PKG_LICENSE_FILES:=.*/PKG_LICENSE_FILES:=LICENSE/" feeds/packages/net/xray-core/Makefile
+          sed -i 's/^ifeq ($(GO_ARCH),arm64)/ifeq ($(GO_ARCH),arm64_disabled_for_clean_upstream)/' feeds/packages/net/xray-core/Makefile
+          if [ -f feeds/helloworld/xray-core/Makefile ]; then
+            sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${XRAY_VER}/" feeds/helloworld/xray-core/Makefile
+            sed -i "s/^PKG_HASH:=.*/PKG_HASH:=${XRAY_HASH}/" feeds/helloworld/xray-core/Makefile
+          fi
+
+          # 2. Bump cymfrp to latest fatedier/frp release
+          FRP_TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/fatedier/frp/releases/latest | jq -r .tag_name)
+          FRP_VER="${FRP_TAG#v}"
+          echo "Latest frp: $FRP_VER"
+          curl -fsSL -o "dl/frp-${FRP_VER}.tar.gz" "https://codeload.github.com/fatedier/frp/tar.gz/v${FRP_VER}"
+          FRP_HASH=$(sha256sum "dl/frp-${FRP_VER}.tar.gz" | awk '{print $1}')
+          sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${FRP_VER}/" feeds/findnrfeeds/cymfrp/Makefile
+          sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=1/" feeds/findnrfeeds/cymfrp/Makefile
+          sed -i "s/^PKG_HASH:=.*/PKG_HASH:=${FRP_HASH}/" feeds/findnrfeeds/cymfrp/Makefile
+
+      - name: Load seed config & customize partition size
+        run: |
+          cp "${{ matrix.config_file }}" openwrt/.config
+          cd openwrt
+          if [ "${{ matrix.target }}" = "x86_64" ]; then
+            ROOTFS_MB="${{ inputs.x86_rootfs_mb || '4096' }}"
+          else
+            ROOTFS_MB="${{ inputs.r68s_rootfs_mb || '1024' }}"
+          fi
+          sed -i '/^CONFIG_TARGET_ROOTFS_PARTSIZE=/d' .config
+          echo "CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_MB}" >> .config
+          sed -i '/^CONFIG_XRAY_CORE_NAIVE=/d' .config
+          echo "# CONFIG_XRAY_CORE_NAIVE is not set" >> .config
+          if [ -n "${{ matrix.default_ip }}" ]; then
+            sed -i "s/192\.168\.1\.1/${{ matrix.default_ip }}/g" package/base-files/files/bin/config_generate
+          fi
+          make defconfig
+          grep -E "^CONFIG_TARGET_ROOTFS_PARTSIZE=|^CONFIG_PACKAGE_luci-app-passwall=|^CONFIG_PACKAGE_cymfrpc=|^CONFIG_PACKAGE_zerotier=" .config
+
+      - name: Download source packages
+        run: |
+          cd openwrt
+          make download -j8
+          find dl -size -1024c -exec rm -f {} +
+
+      - name: Compile firmware
+        run: |
+          cd openwrt
+          echo "Building with $(nproc) threads..."
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Collect release assets & summary
+        id: collect
+        run: |
+          cd "openwrt/bin/targets/${{ matrix.target_dir }}"
+          sha256sum -c sha256sums
+          mkdir -p "${{ github.workspace }}/release_assets"
+          cp -f *.img.gz sha256sums *.manifest "${{ github.workspace }}/release_assets/"
+          BUILD_DATE=$(date -u +%Y%m%d)
+          echo "tag=${{ matrix.target }}-${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          MANIFEST=$(ls *.manifest | head -n 1)
+          {
+            echo "## OpenWrt / LEDE ${{ matrix.target }} — ${BUILD_DATE}"
+            echo ""
+            echo "### Key Built-in Packages"
+            echo '```text'
+            grep -E "^(kernel|luci-app-passwall|xray-core|sing-box|hysteria|zerotier|luci-app-zerotier|cymfrpc|cymfrps|luci-app-cymfrpc|luci-app-simple2fa) - " "$MANIFEST" || true
+            echo '```'
+            echo ""
+            echo "### SHA256"
+            echo '```text'
+            grep "\.img\.gz" sha256sums || true
+            echo '```'
+          } > "${{ github.workspace }}/release_notes.md"
+          cat "${{ github.workspace }}/release_notes.md"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.collect.outputs.tag }}
+          name: "OpenWrt ${{ matrix.target }} (${{ steps.collect.outputs.date }})"
+          body_path: release_notes.md
+          files: release_assets/*
